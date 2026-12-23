@@ -24,9 +24,8 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Sources
-    resources:
-      - path: Resources/Assets.xcassets
-      - path: Resources/PrivacyInfo.xcprivacy
+      - path: Resources
+        buildPhase: resources
     dependencies:
       - package: VLCKit
         product: VLCKit

@@ -96,6 +96,8 @@ jobs:
           test "$(plutil -extract ITSAppUsesNonExemptEncryption raw Payload/cili.app/Info.plist)" = "false"
           test "$(plutil -extract MinimumOSVersion raw Payload/cili.app/Info.plist)" = "17.0"
           test "$(plutil -extract CFBundleIdentifier raw Payload/cili.app/Info.plist)" = "com.cili.app"
+          test -f "Payload/cili.app/Assets.car"
+          test -f "Payload/cili.app/PrivacyInfo.xcprivacy"
           if [ -d "Payload/cili.app/Frameworks/VLCKit.framework" ]; then
             echo "VLCKit.framework embedded in Payload/cili.app/Frameworks"
           else
