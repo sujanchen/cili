@@ -1,0 +1,32 @@
+# XcodeGen / Xcode generated files
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+*.xcuserstate
+
+# Build products
+build/
+DerivedData/
+Payload/
+*.ipa
+*.dSYM
+*.xcarchive
+.swiftpm/
+.build/
+
+# Signing credentials — never commit
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.cer
+*.certSigningRequest
+*.p8
+*.key
+*.pem
+*.env
+*.xcconfig
+Secrets/
+
+# macOS
+.DS_Store

@@ -1,0 +1,115 @@
+name: build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-unsigned-ipa:
+    name: Build unsigned cili.ipa
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Select Xcode 26.x
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.x"
+
+      - name: Verify Xcode 26.x
+        run: |
+          xcodebuild -version
+          xcodebuild -version | grep -q '^Xcode 26\.' || { echo "::error::Xcode 26.x required"; exit 1; }
+
+      - name: Install XcodeGen and generate project
+        run: |
+          brew install xcodegen && xcodegen generate
+          test -d cili.xcodeproj
+
+      - name: Dependency and privacy gate
+        run: |
+          set -euo pipefail
+          if grep -RInE 'import[[:space:]]+(Firebase|GoogleMobileAds|UnityAds|FBAudienceNetwork|Sentry|Amplitude|Mixpanel|Flutter)' Sources; then
+            echo "::error::forbidden analytics or advertising SDK import found"; exit 1
+          fi
+          BAD_IMPORTS=$(grep -RhE '^import[[:space:]]+' Sources | awk '{print $2}' | sort -u | grep -Ev '^(Foundation|SwiftUI|UIKit|AVKit|AVFoundation|QuickLook|Network|CryptoKit|UniformTypeIdentifiers|Combine|OSLog|VLCKit)$' || true)
+          if [ -n "$BAD_IMPORTS" ]; then
+            echo "Unexpected imports:"
+            echo "$BAD_IMPORTS"
+            echo "::error::only Apple system frameworks and VLCKit are allowed"; exit 1
+          fi
+          BAD=$(find . -maxdepth 3 \( -name 'Podfile' -o -name 'Podfile.lock' -o -name 'Cartfile' -o -name '*.xcframework' \) -print)
+          if [ -n "$BAD" ]; then
+            echo "$BAD"
+            echo "::error::unexpected dependency manifest or vendored framework"; exit 1
+          fi
+          grep -q 'exactVersion: 4.0.0-b1' project.yml
+          grep -q 'product: VLCKit' project.yml
+          plutil -lint Resources/Info.plist
+          test "$(plutil -extract ITSAppUsesNonExemptEncryption raw Resources/Info.plist)" = "false"
+          plutil -lint Resources/PrivacyInfo.xcprivacy
+
+      - name: Resolve Swift packages
+        run: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project cili.xcodeproj \
+            -scheme cili \
+            -derivedDataPath build
+
+      - name: Build Release with CODE_SIGNING_ALLOWED=NO
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project cili.xcodeproj \
+            -scheme cili \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Payload/cili.app into cili.ipa
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/cili.app"
+          test -d "$APP"
+          rm -rf Payload cili.ipa cili.ipa.sha256
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry cili.ipa Payload
+          shasum -a 256 cili.ipa | tee cili.ipa.sha256
+          plutil -lint Payload/cili.app/Info.plist
+          test "$(plutil -extract ITSAppUsesNonExemptEncryption raw Payload/cili.app/Info.plist)" = "false"
+          test "$(plutil -extract MinimumOSVersion raw Payload/cili.app/Info.plist)" = "17.0"
+          test "$(plutil -extract CFBundleIdentifier raw Payload/cili.app/Info.plist)" = "com.cili.app"
+          if [ -d "Payload/cili.app/Frameworks/VLCKit.framework" ]; then
+            echo "VLCKit.framework embedded in Payload/cili.app/Frameworks"
+          else
+            echo "::warning::VLCKit.framework not found under Frameworks (may be statically linked)"
+          fi
+          codesign -dv Payload/cili.app 2>&1 || true
+          unzip -l cili.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: cili-unsigned-ipa
+          path: |
+            cili.ipa
+            cili.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
